@@ -1,36 +1,81 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Streaming Dashboard — Next.js App Router
 
-## Getting Started
+**Auteur : Hardi Tabuna**
 
-First, run the development server:
+Dashboard analytique affichant quatre blocs de données indépendants
+(utilisateurs, posts, todos, commentaires). Chaque bloc s'affiche **dès que ses
+propres données sont prêtes**, sans attendre le bloc le plus lent.
+
+## Démarrer
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Puis ouvrir [http://localhost:3000](http://localhost:3000) (redirige vers
+`/dashboard`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Comportement attendu
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Chaque bloc simule un délai réseau différent :
 
-## Learn More
+| Bloc          | Endpoint                     | Délai   |
+| ------------- | ---------------------------- | ------- |
+| Utilisateurs  | `/users`                     | 1 000 ms |
+| Posts         | `/posts?_limit=10`           | 2 000 ms |
+| Todos         | `/todos?userId=1`            | 3 000 ms |
+| Commentaires  | endpoint en échec volontaire | 1 500 ms |
 
-To learn more about Next.js, take a look at the following resources:
+Au chargement, on voit donc apparaître progressivement : Utilisateurs (~1 s),
+Commentaires en erreur (~1,5 s), Posts (~2 s), puis Todos (~3 s). La page ne
+bloque jamais sur le bloc le plus lent.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Comment fonctionne le streaming
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- Chaque bloc est un **Server Component `async`** qui `await` son propre fetch.
+- Chaque bloc est rendu dans sa **propre boundary `<Suspense>`** via le composant
+  `DashboardSection`, qui combine `Suspense` (skeleton) et une boundary
+  d'erreur. React peut donc streamer chaque bloc indépendamment.
+- **Aucun `Promise.all` au niveau de la page** : les fetches ne sont pas
+  regroupés, sinon la page attendrait le plus lent.
+- **Skeletons personnalisés par bloc** (composant `Skeleton` de shadcn/ui), pas
+  de spinner global.
 
-## Deploy on Vercel
+## Gestion d'erreur par bloc
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Le bloc **Commentaires** vise volontairement un endpoint invalide et lève une
+erreur. Sa boundary d'erreur (`BlockError`) affiche un fallback isolé ; les
+trois autres blocs continuent de s'afficher normalement.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+> Choix d'architecture : on n'utilise pas `loading.tsx` / `error.tsx` au niveau
+> de la route, car ils s'appliquent à la page entière et réintroduiraient le
+> blocage global. Les boundaries sont volontairement **granulaires**, au niveau
+> de chaque bloc.
+
+## Stack
+
+- Next.js 16 (App Router) + TypeScript
+- Tailwind CSS v4
+- shadcn/ui (`Skeleton`, `Card`)
+- Données : [JSONPlaceholder](https://jsonplaceholder.typicode.com/)
+
+## Structure
+
+```
+app/
+  page.tsx                 redirection vers /dashboard
+  dashboard/
+    page.tsx               assemble les 4 sections indépendantes
+    components/
+      DashboardSection.tsx  Suspense + ErrorBoundary par bloc
+      UsersBlock.tsx        Server Components async (un fetch chacun)
+      PostsBlock.tsx
+      TodosBlock.tsx
+      CommentsBlock.tsx
+      skeletons.tsx         skeletons personnalisés par bloc
+      BlockError.tsx        fallback d'erreur isolé
+lib/
+  api.ts                   fetchers typés + délais
+  delay.ts                 simulateDelay(ms)
+```
